@@ -1,4 +1,4 @@
-# Copyright (C) 2004  Gabriel J.L. Beckers
+# Copyright (C) 2004-2026  Gabriel J.L. Beckers
 #
 # This program is free software; you can redistribute it and/or
 # modify it under the terms of the GNU General Public License
@@ -15,8 +15,10 @@
 # Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 # Wiener entropy, by Gabriel J.L. Beckers
-# developed in Praat version 4.2.06
-# 2004-07-03
+# tested in Praat version 6.4.67
+# 2026-12-08 
+# Thanks to Yannick Jadoul for spotting and reporting a bug in the older version 
+# of this script
 
 # Wiener entropy is a measure of spectral flatness of a sound.
 # It is defined as the ratio of a power spectrum's geometric mean and
@@ -36,68 +38,90 @@ clearinfo
 sound_id = selected("Sound")
 sound_name$ = selected$("Sound")
 
-sampling_period = Get sampling period
-
 duration = Get total duration
-start_time = Get starting time
+sound_start_time = Get starting time
+
 number_of_steps = floor((duration-frame_duration)/time_step) + 1
 
+if number_of_steps < 1
+    exit Sound is too short for analysis.
+endif
+
 sum_wiener_entropy = 0
+valid_frames = 0
+
 for frame_no from 1 to number_of_steps
-	Extract part... start_time start_time+frame_duration Gaussian1 1 yes
-	sound_frame_id = selected("Sound")
-	#printline 'start_time'
-	start_time = start_time + time_step
 
-	To Spectrum (dft)
-	spectrum_id = selected("Spectrum")
-	Rename... Spectrum
-	number_of_bins = Get number of bins
+    start_time = sound_start_time + (frame_no-1)*time_step
 
-	highest_frequency = Get highest frequency
-	if highest_frequency < end_frequency
-		end_frequency = highest_frequency
-	endif
-	start_bin = Get bin number from frequency... 'start_frequency'
-	end_bin = Get bin number from frequency... 'end_frequency'
-	start_bin = round(start_bin)
-	end_bin = round(end_bin)
-	actual_start_frequency = Get frequency from bin number... 'start_bin'
-	actual_end_frequency = Get frequency from bin number... 'end_bin'
-	number_of_band_bins = end_bin - start_bin + 1
+    Extract part... start_time start_time+frame_duration Gaussian1 1 yes
+    sound_frame_id = selected("Sound")
 
-	Create simple Matrix... power_spectrum 1 'number_of_band_bins' 0
-	power_spectrum_id = selected("Matrix")
-	Formula... ((Spectrum_Spectrum [1,col]/sampling_period)^2 + (Spectrum_Spectrum [2,col]/sampling_period)^2)
+    To Spectrum (dft)
+    spectrum_id = selected("Spectrum")
+    Rename... Spectrum
 
-	sum_power_spectrum = 0
-	for bin from start_bin to end_bin
-		sum_power_spectrum += Matrix_power_spectrum[1,bin]
-	endfor
-	arithmetic_mean = sum_power_spectrum/number_of_bins
-	
-	Create simple Matrix... ln_power_spectrum 1 'number_of_band_bins' 0
-	ln_power_spectrum_id = selected("Matrix")
-	Formula... ln(Matrix_power_spectrum[])
+    number_of_bins = Get number of bins
+    highest_frequency = Get highest frequency
 
-	sum_ln_power_spectrum = 0
-	for bin from start_bin to end_bin
-		sum_ln_power_spectrum += Matrix_ln_power_spectrum[1,bin]
-	endfor
-	geometric_mean = exp(sum_ln_power_spectrum/number_of_band_bins)
+    effective_end_frequency = min(end_frequency, highest_frequency)
 
-	frame_wiener_entropy = ln(geometric_mean/arithmetic_mean)
-	#printline wiener entropy frame 'frame_no': 'frame_wiener_entropy'
-	sum_wiener_entropy += frame_wiener_entropy
+    start_bin = Get bin number from frequency... 'start_frequency'
+    end_bin = Get bin number from frequency... 'effective_end_frequency'
 
-	select 'spectrum_id'
-	plus 'power_spectrum_id'	
-	plus 'ln_power_spectrum_id'
-	plus 'sound_frame_id'
-	Remove
-	select 'sound_id'
+    start_bin = max(1, round(start_bin))
+    end_bin = min(number_of_bins, round(end_bin))
+
+    number_of_band_bins = end_bin - start_bin + 1
+
+    sum_power = 0
+    sum_ln_power = 0
+    valid_frame = 1
+
+    if number_of_band_bins > 0
+
+        for bin from start_bin to end_bin
+
+            power = Spectrum_Spectrum[1,bin]^2 + Spectrum_Spectrum[2,bin]^2
+
+            if power > 0
+                sum_power += power
+                sum_ln_power += ln(power)
+            else
+                valid_frame = 0
+            endif
+
+        endfor
+
+        if valid_frame = 1
+
+            arithmetic_mean = sum_power/number_of_band_bins
+            mean_ln_power = sum_ln_power/number_of_band_bins
+
+            frame_wiener_entropy = mean_ln_power - ln(arithmetic_mean)
+
+            sum_wiener_entropy += frame_wiener_entropy
+            valid_frames += 1
+
+            #printline wiener entropy frame 'frame_no': 'frame_wiener_entropy'
+
+        endif
+
+    endif
+
+    select 'spectrum_id'
+    plus 'sound_frame_id'
+    Remove
+
+    select 'sound_id'
 
 endfor
 
-wiener_entropy = sum_wiener_entropy/number_of_steps
-printline mean wiener entropy: 'wiener_entropy'
+if valid_frames > 0
+    wiener_entropy = sum_wiener_entropy/valid_frames
+    printline mean wiener entropy: 'wiener_entropy'
+    printline valid frames: 'valid_frames' of 'number_of_steps'
+else
+    printline No valid frames for Wiener entropy calculation.
+
+endif
